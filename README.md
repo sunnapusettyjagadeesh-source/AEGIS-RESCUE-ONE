@@ -9,7 +9,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173/aegis-one-emergency-response/`.
+Open `http://localhost:5173/`.
 
 ## Validate
 
@@ -42,7 +42,15 @@ npm run preview
 - Set the repository's Pages source to **GitHub Actions**.
 - Push to `main` or run the `Deploy AEGIS-ONE to GitHub Pages` workflow manually.
 - The workflow uses Node 22 and runs install, lint, tests, and build before deployment.
+- The Vite base path switches to the repository subpath automatically in GitHub Actions.
 - Google Maps is optional; without the `VITE_GOOGLE_MAPS_API_KEY` Actions secret, the Leaflet backup map is used.
+
+## Vercel deployment
+
+- Import the repository in Vercel with the Vite preset, build command `npm run build`, and output directory `dist`.
+- Vite serves from `/` outside GitHub Actions, which is the correct base for Vercel.
+- This app has no client-side URL router, so Vercel's default SPA rewrite is sufficient; a catch-all rewrite is not required.
+- `VITE_GOOGLE_MAPS_API_KEY` is optional. If it is unset or invalid, the app falls back to the Leaflet map.
 
 ## Runtime limitations
 
