@@ -1,208 +1,666 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
-import { MapContainer, TileLayer, Polyline, Circle, Marker, Popup, useMap } from 'react-leaflet'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Circle, MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Activity, AlertTriangle, Box, Cross, Factory, HeartPulse, LocateFixed, Map as MapIcon, PackagePlus, Radio, Route, ShieldCheck, Siren, Truck, Users, Wifi, WifiOff, X } from 'lucide-react'
+import {
+  Activity,
+  AlertTriangle,
+  Ambulance,
+  Bell,
+  Boxes,
+  ChevronRight,
+  CirclePlus,
+  CloudOff,
+  Cross,
+  LayoutDashboard,
+  LocateFixed,
+  Map as MapIcon,
+  PackageCheck,
+  Radio,
+  Route,
+  Search,
+  Settings,
+  ShieldCheck,
+  Siren,
+  Truck,
+  Users,
+  Wifi,
+  X,
+} from 'lucide-react'
+import { calculatePriority, createDetourRoute, findNearestAvailableUnit, normalizeCivilians } from './domain/operations.js'
 import './App.css'
 
 const CENTER = [12.9716, 77.5946]
-const initialDepots = [
-  { id: 1, name: 'North Hub', code: 'N-04', pos: [13.0524, 77.5839], status: 'OPERATIONAL', stock: [82,64,71,48] },
-  { id: 2, name: 'Central Medical Depot', code: 'C-12', pos: [12.9716, 77.5946], status: 'OPERATIONAL', stock: [91,88,76,69] },
-  { id: 3, name: 'South Relief Base', code: 'S-08', pos: [12.8897, 77.6234], status: 'LOW STOCK', stock: [38,45,52,31] },
+
+const depots0 = [
+  { id: 1, name: 'North Hub', code: 'N-04', pos: [13.0524, 77.5839], status: 'Operational', stock: [82, 64, 71, 48] },
+  { id: 2, name: 'Central Medical', code: 'C-12', pos: [12.9716, 77.5946], status: 'Operational', stock: [91, 88, 76, 69] },
+  { id: 3, name: 'South Relief Base', code: 'S-08', pos: [12.8897, 77.6234], status: 'Low stock', stock: [38, 45, 52, 31] },
 ]
-const initialConvoys = [
-  { id:'CV-104', driver:'M. Rao', pos:[12.998,77.610], route:[[12.9716,77.5946],[12.988,77.601],[13.010,77.603],[13.032,77.592]], eta:18, status:'ACTIVE', cargo:'WATER / MEDICAL' },
-  { id:'CV-217', driver:'A. Nair', pos:[12.935,77.603], route:[[12.9716,77.5946],[12.952,77.600],[12.925,77.615],[12.902,77.625]], eta:24, status:'ACTIVE', cargo:'FOOD / TRAUMA' },
-  { id:'CV-332', driver:'S. Khan', pos:[12.918,77.558], route:[[12.9716,77.5946],[12.948,77.578],[12.932,77.568],[12.901,77.549]], eta:31, status:'STANDBY', cargo:'SOLAR / WATER' },
+
+const convoys0 = [
+  { id: 'CV-104', driver: 'M. Rao', pos: [12.998, 77.610], route: [[12.9716,77.5946],[12.988,77.601],[13.010,77.603],[13.032,77.592]], eta: 18, status: 'On route', cargo: 'Medical / Water' },
+  { id: 'CV-217', driver: 'A. Nair', pos: [12.935, 77.603], route: [[12.9716,77.5946],[12.952,77.600],[12.925,77.615],[12.902,77.625]], eta: 24, status: 'On route', cargo: 'Food / Trauma' },
+  { id: 'CV-332', driver: 'S. Khan', pos: [12.918, 77.558], route: [[12.9716,77.5946],[12.948,77.578],[12.932,77.568],[12.901,77.549]], eta: 31, status: 'Standby', cargo: 'Solar / Water' },
 ]
-const initialSos = [
-  { id:'SOS-9281', location:'Bellandur Lakeside', pos:[12.9255,77.675], urgency:'CRITICAL', civilians:42, score:210, reported:'2 min ago', type:'Flood / trapped civilians' },
-  { id:'SOS-9274', location:'Ejipura Junction', pos:[12.9352,77.6278], urgency:'HIGH', civilians:28, score:168, reported:'5 min ago', type:'Medical emergency' },
-  { id:'SOS-9268', location:'Yeshwanthpur Market', pos:[13.022,77.554], urgency:'HIGH', civilians:18, score:126, reported:'8 min ago', type:'Supply shortage' },
-  { id:'SOS-9259', location:'Jayanagar 4th Block', pos:[12.925,77.582], urgency:'MEDIUM', civilians:12, score:60, reported:'11 min ago', type:'Building evacuation' },
+
+const sos0 = [
+  { id: 'SOS-9281', location: 'Bellandur Lakeside', pos: [12.9255,77.675], urgency: 'Critical', civilians: 42, score: 210, reported: '2m', type: 'Flood / trapped civilians' },
+  { id: 'SOS-9274', location: 'Ejipura Junction', pos: [12.9352,77.6278], urgency: 'High', civilians: 28, score: 168, reported: '5m', type: 'Medical emergency' },
+  { id: 'SOS-9268', location: 'Yeshwanthpur Market', pos: [13.022,77.554], urgency: 'High', civilians: 18, score: 126, reported: '8m', type: 'Supply shortage' },
+  { id: 'SOS-9259', location: 'Jayanagar 4th Block', pos: [12.925,77.582], urgency: 'Medium', civilians: 12, score: 60, reported: '11m', type: 'Building evacuation' },
 ]
-const weights = { CRITICAL:5, HIGH:4, MEDIUM:3, LOW:2 }
 
 function markerIcon(type, label) {
-  const color = type === 'depot' ? '#06B6D4' : type === 'convoy' ? '#10B981' : '#F43F5E'
-  return L.divIcon({ className:'aegis-marker', html:`<div class="marker-core ${type !== 'depot' ? 'pulse-marker' : ''}" style="--marker:${color}"><span>${label}</span></div>`, iconSize:[28,28], iconAnchor:[14,14] })
+  const colors = { depot: '#8aa3ff', convoy: '#53d2a5', sos: '#f56f86', hazard: '#efb35b' }
+  return L.divIcon({
+    className: 'aegis-marker',
+    html: `<div class="marker-core ${type === 'sos' ? 'critical-marker' : ''}" style="--marker:${colors[type]}"><span>${label}</span></div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  })
 }
 
-function MapController({ grid }) {
+function MapController({ refresh, focus }) {
   const map = useMap()
   useEffect(() => {
-    const frame = requestAnimationFrame(() => map.invalidateSize())
+    const frame = requestAnimationFrame(() => {
+      map.invalidateSize()
+      map.setView(CENTER, 12)
+    })
     return () => cancelAnimationFrame(frame)
-  }, [grid, map])
+  }, [refresh, map])
+  useEffect(() => {
+    if (focus) map.setView(focus.position, focus.zoom)
+  }, [focus, map])
   return null
 }
 
-function Kpi({ icon, label, value, color }) {
-  return <div className="kpi"><div className={`kpi-icon ${color}`}>{icon}</div><div><small>{label}</small><strong>{value}</strong></div></div>
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <time dateTime={now.toISOString()}>{now.toLocaleTimeString('en-GB')} <b>UTC +05:30</b></time>
 }
 
-function Head({ icon, title, note }) {
-  return <div className="panel-heading"><div>{icon}<span>{title}</span></div><small>{note}</small></div>
+let googleMapsPromise
+
+function loadGoogleMaps(apiKey) {
+  if (window.google?.maps) return Promise.resolve(window.google.maps)
+  if (!googleMapsPromise) {
+    googleMapsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly`
+      script.async = true
+      script.onload = () => {
+        if (window.google?.maps) resolve(window.google.maps)
+        else {
+          googleMapsPromise = undefined
+          reject(new Error('Google Maps loaded without its map library'))
+        }
+      }
+      script.onerror = () => {
+        googleMapsPromise = undefined
+        reject(new Error('Google Maps could not be loaded'))
+      }
+      document.head.appendChild(script)
+    })
+  }
+  return googleMapsPromise
 }
 
-function Stock({ label, value, unit }) {
-  return <div className="stock"><div><span>{label}</span><b>{value}%</b></div><div className="stock-track"><i style={{ width:`${value}%` }}/></div><small>{unit}</small></div>
+function GoogleMapCanvas({ apiKey, refresh, focus, depots, incidents, convoys, hazards, grid, onSelectIncident, onUnavailable }) {
+  const containerRef = useRef(null)
+  const mapRef = useRef(null)
+  const overlaysRef = useRef([])
+  const [mapReady, setMapReady] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const previousAuthFailure = window.gm_authFailure
+    const authFailure = () => {
+      if (typeof previousAuthFailure === 'function') previousAuthFailure()
+      if (active) {
+        setLoadError(true)
+        onUnavailable(true)
+      }
+    }
+    window.gm_authFailure = authFailure
+    loadGoogleMaps(apiKey)
+      .then(maps => {
+        if (!active || !containerRef.current) return
+        mapRef.current = new maps.Map(containerRef.current, {
+          center: CENTER,
+          zoom: 12,
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+          clickableIcons: false,
+          styles: [
+            { elementType: 'geometry', stylers: [{ color: '#171c26' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#a2abc0' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#171c26' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#313a4b' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0d1725' }] },
+            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+          ],
+        })
+        setMapReady(true)
+      })
+      .catch(error => {
+        if (active) {
+          console.error('Google Maps failed to initialize.', error)
+          setLoadError(true)
+          onUnavailable(true)
+        }
+      })
+    return () => {
+      active = false
+      if (window.gm_authFailure === authFailure) window.gm_authFailure = previousAuthFailure
+    }
+  }, [apiKey, containerRef, mapRef, onUnavailable])
+
+  useEffect(() => {
+    if (!mapRef.current) return
+    mapRef.current.setCenter(CENTER)
+    mapRef.current.setZoom(12)
+  }, [refresh, mapRef])
+
+  useEffect(() => {
+    if (!mapRef.current || !focus) return
+    mapRef.current.panTo(focus.position)
+    mapRef.current.setZoom(focus.zoom)
+  }, [focus, mapRef])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !window.google?.maps) return
+    overlaysRef.current.forEach(overlay => overlay.setMap(null))
+    overlaysRef.current = []
+    const addMarker = (position, title, label, onClick) => {
+      const marker = new window.google.maps.Marker({
+        map,
+        position,
+        title,
+        label: { text: label, color: '#111827', fontWeight: '700' },
+      })
+      if (onClick) marker.addListener('click', onClick)
+      overlaysRef.current.push(marker)
+    }
+
+    depots.forEach(depot => addMarker(depot.pos, `${depot.name} · ${depot.status}`, 'D'))
+    incidents.forEach(incident => addMarker(
+      incident.pos,
+      `${incident.id} · ${incident.location} · ${incident.urgency}`,
+      '!',
+      () => onSelectIncident(incident),
+    ))
+    convoys.forEach((convoy, index) => {
+      addMarker(convoy.pos, `${convoy.id} · ${convoy.status}`, String(index + 1))
+      overlaysRef.current.push(new window.google.maps.Polyline({
+        map,
+        path: convoy.route.map(([lat, lng]) => ({ lat, lng })),
+        strokeColor: convoy.status === 'Rerouting' ? '#efb35b' : '#53d2a5',
+        strokeOpacity: 0.9,
+        strokeWeight: 3,
+      }))
+    })
+    hazards.forEach(hazard => {
+      addMarker(hazard.pos, `${hazard.type} · ${hazard.level}`, '!')
+      overlaysRef.current.push(new window.google.maps.Circle({
+        map,
+        center: { lat: hazard.pos[0], lng: hazard.pos[1] },
+        radius: 850,
+        strokeColor: '#efb35b',
+        fillColor: '#efb35b',
+        fillOpacity: 0.1,
+      }))
+    })
+    if (grid) {
+      [[[12.90,77.54],[12.93,77.58],[12.965,77.61],[13.01,77.64],[13.05,77.68]], [[12.89,77.58],[12.92,77.59],[12.96,77.60],[13.02,77.61],[13.08,77.60]]].forEach(path => {
+        overlaysRef.current.push(new window.google.maps.Polyline({
+          map,
+          path: path.map(([lat, lng]) => ({ lat, lng })),
+          strokeColor: '#536180',
+          strokeOpacity: 0.55,
+          strokeWeight: 2,
+        }))
+      })
+    }
+    return () => overlaysRef.current.forEach(overlay => overlay.setMap(null))
+  }, [mapReady, depots, incidents, convoys, hazards, grid, onSelectIncident, mapRef, overlaysRef])
+
+  return (
+    <div className="google-map-wrap">
+      <div className="google-map-canvas" ref={element => { containerRef.current = element }} />
+      {loadError && <div className="map-provider-note">Google Maps unavailable · using backup map</div>}
+    </div>
+  )
 }
 
 export default function AegisFixed() {
-  const [depots, setDepots] = useState(initialDepots)
-  const [convoys, setConvoys] = useState(initialConvoys)
-  const [sos, setSos] = useState(initialSos)
-  const [hazards, setHazards] = useState([{ id:'HZ-41', pos:[12.952,77.616], type:'WATERLOGGING', level:'MONITOR' }])
-  const [rerouted, setRerouted] = useState(false)
-  const [offline, setOffline] = useState(false)
+  const [depots, setDepots] = useState(depots0)
+  const [convoys, setConvoys] = useState(convoys0)
+  const [sos, setSos] = useState(sos0)
+  const [hazards, setHazards] = useState([{ id: 'HZ-41', pos: [12.952,77.616], type: 'Waterlogging', level: 'Monitor' }])
+  const [selected, setSelected] = useState(sos0[0])
+  const [offline, setOffline] = useState(() => {
+    try { return localStorage.getItem('aegis-offline-mode') === 'true' } catch (error) {
+      console.error('Unable to read the saved field mode.', error)
+      return false
+    }
+  })
   const [queue, setQueue] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('aegis-offline') || '[]') } catch { return [] }
+    try {
+      const saved = JSON.parse(localStorage.getItem('aegis-offline') || '[]')
+      return Array.isArray(saved) ? saved : []
+    } catch (error) {
+      console.error('Unable to read the saved offline queue.', error)
+      return []
+    }
   })
   const [grid, setGrid] = useState(true)
-  const [mapKey, setMapKey] = useState(0)
+  const [rerouted, setRerouted] = useState(false)
   const [drawer, setDrawer] = useState(false)
-  const [toasts, setToasts] = useState([])
-  const [clock, setClock] = useState(new Date())
-  const [reached, setReached] = useState(1248)
+  const [mapRefresh, setMapRefresh] = useState(0)
+  const [googleMapUnavailable, setGoogleMapUnavailable] = useState(false)
+  const reached = 1248
   const [avoided, setAvoided] = useState(18)
-  const [selected, setSelected] = useState(initialSos[0])
-  const [dispatched, setDispatched] = useState([])
-  const [logs, setLogs] = useState(['12:42:18  ROUTE CV-104 optimized','12:41:53  SOS-9281 triage score raised','12:40:09  N-04 inventory sync complete','12:38:44  Fleet telemetry received'])
-  const [form, setForm] = useState({ location:'', urgency:'HIGH', civilians:10, type:'Medical emergency', details:'' })
+  const [assignments, setAssignments] = useState({})
+  const [toasts, setToasts] = useState([])
+  const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [activeNav, setActiveNav] = useState('Operations')
+  const [mapFocus, setMapFocus] = useState(null)
+  const [connectionOnline, setConnectionOnline] = useState(() => navigator.onLine)
+  const [logs, setLogs] = useState([
+    'CV-104 corridor optimized',
+    'SOS-9281 triage score raised',
+    'N-04 inventory sync complete',
+    'Fleet telemetry received',
+  ])
+  const [form, setForm] = useState({ location: '', urgency: 'High', civilians: 10, type: 'Medical emergency', details: '' })
+  const toastTimers = useRef(new Set())
 
   useEffect(() => {
-    const timer = setInterval(() => setClock(new Date()), 1000)
-    const escape = event => { if (event.key === 'Escape') setDrawer(false) }
+    const escape = event => event.key === 'Escape' && setDrawer(false)
+    const updateConnection = () => setConnectionOnline(navigator.onLine)
     window.addEventListener('keydown', escape)
-    return () => { clearInterval(timer); window.removeEventListener('keydown', escape) }
+    window.addEventListener('online', updateConnection)
+    window.addEventListener('offline', updateConnection)
+    return () => {
+      window.removeEventListener('keydown', escape)
+      window.removeEventListener('online', updateConnection)
+      window.removeEventListener('offline', updateConnection)
+    }
   }, [])
 
-  useEffect(() => localStorage.setItem('aegis-offline', JSON.stringify(queue)), [queue])
+  useEffect(() => () => {
+    toastTimers.current.forEach(timer => clearTimeout(timer))
+  }, [])
 
-  const sorted = useMemo(() => [...sos].sort((a,b) => b.score - a.score), [sos])
-  const toast = (title, detail, tone='cyan') => {
+  useEffect(() => {
+    if (!drawer) return undefined
+    const previousFocus = document.activeElement
+    const dialog = document.querySelector('.triage-drawer')
+    if (!dialog) return undefined
+    const getFocusable = () => [...dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+    dialog.querySelector('input:not([disabled])')?.focus()
+    const trapFocus = event => {
+      if (event.key !== 'Tab') return
+      const focusable = getFocusable()
+      if (!focusable.length) {
+        event.preventDefault()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', trapFocus)
+    return () => {
+      document.removeEventListener('keydown', trapFocus)
+      if (previousFocus instanceof HTMLElement) previousFocus.focus()
+    }
+  }, [drawer])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aegis-offline', JSON.stringify(queue))
+    } catch (error) {
+      console.error('Unable to save the offline queue.', error)
+    }
+  }, [queue])
+
+  useEffect(() => {
+    try {
+      if (offline) localStorage.setItem('aegis-offline-mode', 'true')
+      else localStorage.removeItem('aegis-offline-mode')
+    } catch (error) {
+      console.error('Unable to save the field mode.', error)
+    }
+  }, [offline])
+
+  const sorted = useMemo(() => [...sos].sort((a, b) => b.score - a.score), [sos])
+  const activeConvoys = convoys.filter(convoy => convoy.status !== 'Standby')
+  const avgEta = activeConvoys.length
+    ? Math.round(activeConvoys.reduce((sum, convoy) => sum + convoy.eta, 0) / activeConvoys.length)
+    : null
+  const searchResults = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    if (!term) return []
+    return [
+      ...sos.map(item => ({ kind: 'Incident', label: item.location, detail: `${item.id} · ${item.urgency}`, position: item.pos, action: () => setSelected(item) })),
+      ...depots.map(item => ({ kind: 'Supply hub', label: item.name, detail: item.code, position: item.pos })),
+      ...convoys.map(item => ({ kind: 'Convoy', label: item.id, detail: `${item.driver} · ${item.status}`, position: item.pos })),
+    ].filter(item => `${item.kind} ${item.label} ${item.detail}`.toLowerCase().includes(term)).slice(0, 6)
+  }, [query, sos, depots, convoys])
+
+  const toast = (title, detail, tone = 'cyan') => {
     const id = `${Date.now()}-${Math.random()}`
-    setToasts(v => [...v, { id, title, detail, tone }])
-    setTimeout(() => setToasts(v => v.filter(t => t.id !== id)), 4800)
+    setToasts(value => [...value, { id, title, detail, tone }])
+    const timer = setTimeout(() => {
+      setToasts(value => value.filter(item => item.id !== id))
+      toastTimers.current.delete(timer)
+    }, 4200)
+    toastTimers.current.add(timer)
   }
-  const log = message => setLogs(v => [`${clock.toLocaleTimeString('en-GB',{hour12:false})}  ${message}`,...v].slice(0,8))
+
+  const log = message => setLogs(value => [`${new Date().toLocaleTimeString('en-GB', { hour12: false })}  ${message}`, ...value].slice(0, 7))
+
+  const queueAction = (type, details) => {
+    if (offline) setQueue(value => [...value, { id: `OFF-${Date.now()}-${Math.random()}`, type, details, time: new Date().toISOString() }])
+  }
 
   const restock = id => {
-    const depot = depots.find(d => d.id === id)
-    setDepots(v => v.map(d => d.id === id ? { ...d, status:'OPERATIONAL', stock:d.stock.map(v => Math.min(100,v+12)) } : d))
-    toast('INVENTORY RESTOCKED', `${depot.name} supplies increased 12%`)
-    log(`${depot.code} inventory restock dispatched`)
+    const depot = depots.find(item => item.id === id)
+    setDepots(value => value.map(item => item.id === id
+      ? { ...item, status: 'Operational', stock: item.stock.map(stock => Math.min(100, stock + 12)) }
+      : item))
+    toast('Inventory restored', `${depot.name} supplies increased 12%`, 'emerald')
+    log(`${depot.code} restock dispatched`)
+    queueAction('Inventory restock', { depot: depot.code })
   }
 
-  const collapseRoad = () => {
-    const active = convoys.find(c => c.status === 'ACTIVE') || convoys[0]
-    setHazards(v => [...v, { id:`HZ-${Date.now()}`, pos:[12.999,77.604], type:'ROAD COLLAPSE', level:'CRITICAL' }])
+  const simulateCollapse = () => {
+    const unit = convoys.find(item => item.status === 'On route' || item.status === 'Responding') || convoys[0]
+    const hazard = { id: `HZ-${Date.now()}`, pos: [12.999,77.604], type: 'Road collapse', level: 'Critical' }
+    setHazards(value => [...value, hazard])
     setRerouted(true)
-    setConvoys(v => v.map(c => c.id === active.id ? { ...c, status:'REROUTING', eta:c.eta+8 } : c))
-    setAvoided(v => v+1)
-    toast('HAZARD DETECTED', `Road collapse intercepted on ${active.id}; rerouting`, 'rose')
-    log(`HZD: ${active.id} live reroute initiated`)
+    setConvoys(value => value.map(item => item.id === unit.id
+      ? { ...item, status: 'Rerouting', eta: item.eta + 8, route: createDetourRoute(item.route, hazard.pos) }
+      : item))
+    setAvoided(value => value + 1)
+    toast('Hazard detected', `Road collapse on ${unit.id} route`, 'rose')
+    log(`${unit.id} live reroute initiated`)
+    queueAction('Hazard reroute', { convoy: unit.id })
   }
 
   const toggleOffline = () => {
     if (!offline) {
       setOffline(true)
-      setQueue(v => [...v, { id:`OFF-${Date.now()}`, type:'FIELD STATUS', time:new Date().toISOString() }])
-      toast('OFFLINE FIELD MODE', 'Status updates queued locally', 'amber')
-      log('FIELD: offline queue activated')
+      setQueue(value => [...value, { id: `OFF-${Date.now()}`, type: 'Field status', time: new Date().toISOString() }])
+      toast('Offline field mode', 'Updates queued on this device', 'amber')
+      log('Offline queue activated')
     } else {
       const count = queue.length
+      if (!connectionOnline && count) {
+        toast('No network connection', `${count} update${count > 1 ? 's remain' : ' remains'} saved on this device`, 'amber')
+        log('Queue kept locally; waiting for network')
+        return
+      }
       setOffline(false)
-      setQueue([])
-      localStorage.removeItem('aegis-offline')
-      setTimeout(() => toast(count ? 'SYNC COMPLETE' : 'NETWORK RESTORED', count ? `${count} queued update${count>1?'s':''} sent to command` : 'Live synchronization active', 'emerald'), 250)
-      log('NET: field queue synced successfully')
+      toast(
+        count ? 'Queue retained locally' : 'Offline mode disabled',
+        count
+          ? `${count} update${count > 1 ? 's remain' : ' remains'} on this device; remote sync is not configured`
+          : 'Network connected; remote sync is not configured',
+        count ? 'amber' : 'emerald',
+      )
+      log(count ? 'Offline mode disabled; local queue retained' : 'Offline field mode disabled')
     }
   }
 
   const submitTriage = event => {
     event.preventDefault()
-    const civilians = Math.max(1, Number(form.civilians) || 1)
-    const score = weights[form.urgency] * civilians * 10
-    const item = { id:`SOS-${Math.floor(9000+Math.random()*999)}`, location:form.location || 'Field coordinate intake', pos:[12.92+Math.random()*0.11,77.55+Math.random()*0.12], urgency:form.urgency, civilians, score, reported:'just now', type:form.type }
-    setSos(v => [item, ...v])
+    const civilians = normalizeCivilians(form.civilians)
+    const score = calculatePriority(form.urgency, civilians)
+    const item = {
+      id: `SOS-${Date.now().toString(36).toUpperCase()}`,
+      location: form.location || 'Field coordinate intake',
+      pos: [12.92 + Math.random() * 0.11, 77.55 + Math.random() * 0.12],
+      urgency: form.urgency,
+      civilians,
+      score,
+      reported: 'now',
+      type: form.type,
+      details: form.details.trim(),
+    }
+    setSos(value => [item, ...value])
     setSelected(item)
     setDrawer(false)
-    toast('SOS TRIAGE COMPLETE', `${item.id} ranked score ${score}`, item.urgency === 'CRITICAL' ? 'rose' : 'cyan')
-    log(`AI: ${item.id} ingested / score ${score}`)
-    setForm({ location:'', urgency:'HIGH', civilians:10, type:'Medical emergency', details:'' })
+    toast('SOS triage complete', `${item.id} priority score ${score}`, form.urgency === 'Critical' ? 'rose' : 'cyan')
+    log(`${item.id} ingested / score ${score}`)
+    queueAction('SOS triage', { id: item.id, location: item.location, civilians })
+    setForm({ location: '', urgency: 'High', civilians: 10, type: 'Medical emergency', details: '' })
   }
 
   const dispatchIncident = () => {
-    if (!selected) return
-    if (dispatched.includes(selected.id)) {
-      toast('DISPATCH ALREADY ACTIVE', `${selected.id} is assigned to a convoy`, 'amber')
+    if (!selected || assignments[selected.id]) {
+      toast('Dispatch unchanged', assignments[selected?.id] ? 'This incident already has an assigned unit' : 'Select an incident first', 'amber')
       return
     }
-    const unit = convoys.find(c => c.status === 'ACTIVE') || convoys[0]
-    setDispatched(v => [...v, selected.id])
-    setConvoys(v => v.map(c => c.id === unit.id ? { ...c, status:'EN ROUTE', eta:Math.max(8,c.eta-3) } : c))
-    setReached(v => v + selected.civilians)
-    toast('DISPATCH CONFIRMED', `${selected.id} assigned to ${unit.id}`, 'emerald')
-    log(`${selected.id} dispatch confirmed / ${unit.id} en route`)
+    const unit = findNearestAvailableUnit(selected, convoys, assignments)
+    if (!unit) {
+      toast('No unit available', 'All response units are currently assigned or rerouting', 'amber')
+      return
+    }
+    setAssignments(value => ({ ...value, [selected.id]: unit.id }))
+    setConvoys(value => value.map(item => item.id === unit.id ? { ...item, status: 'Responding', eta: Math.max(8, item.eta - 3) } : item))
+    toast('Unit dispatched', `${selected.id} assigned to ${unit.id}`, 'emerald')
+    log(`${unit.id} assigned to ${selected.id}`)
+    queueAction('Incident dispatch', { incident: selected.id, convoy: unit.id })
   }
 
-  const avgEta = Math.round(convoys.reduce((sum,c) => sum+c.eta,0) / convoys.length)
+  const navigate = section => {
+    setActiveNav(section)
+    setNotificationsOpen(false)
+    const targets = {
+      Operations: 'operations-heading',
+      Incidents: 'incident-panel',
+      Fleet: 'fleet-panel',
+      Supplies: 'supply-panel',
+      Route: 'map-panel',
+    }
+    if (section === 'Route') {
+      const convoy = convoys.find(item => item.status !== 'Standby') || convoys[0]
+      if (convoy) setMapFocus({ position: convoy.pos, zoom: 14, token: Date.now() })
+    }
+    document.getElementById(targets[section])?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+
+  const selectSearchResult = result => {
+    result.action?.()
+    if (result.position) setMapFocus({ position: result.position, zoom: 14, token: Date.now() })
+    setQuery(result.label)
+    setSearchOpen(false)
+  }
 
   return (
     <div className="aegis-shell">
-      <header className="top-header">
-        <div className="brand-block"><div className="brand-mark"><ShieldCheck size={21}/></div><div><div className="brand-title">AEGIS-ONE</div><div className="brand-sub">AUTONOMOUS DISPATCH CORE</div></div></div>
-        <div className="system-status"><span className="status-radar"/><div><strong>SYSTEM ONLINE</strong><small>DISASTER RESPONSE ACTIVE</small></div></div>
-        <div className="header-actions">
-          <button className="action-btn" onClick={collapseRoad}><AlertTriangle size={15}/> SIMULATE ROAD COLLAPSE</button>
-          <button className={`action-btn offline ${offline?'active':''}`} onClick={toggleOffline}>{offline?<WifiOff size={15}/>:<Wifi size={15}/>} {offline?'FIELD MODE ON':'OFFLINE FIELD MODE'}{queue.length>0&&<b>{queue.length}</b>}</button>
-          <button className="action-btn sos" onClick={() => setDrawer(true)}><Siren size={15}/> AI SOS INTAKE</button>
-        </div>
-      </header>
+      <aside className="rail">
+        <div className="rail-brand"><ShieldCheck size={22} /></div>
+        <nav aria-label="Primary navigation">
+          <button className={`rail-button ${activeNav === 'Operations' ? 'active' : ''}`} title="Operations" aria-label="Operations" aria-current={activeNav === 'Operations' ? 'location' : undefined} onClick={() => navigate('Operations')}><LayoutDashboard size={19} /></button>
+          <button className={`rail-button ${activeNav === 'Incidents' ? 'active' : ''}`} title="Incidents" aria-label="Incidents" aria-current={activeNav === 'Incidents' ? 'location' : undefined} onClick={() => navigate('Incidents')}><Siren size={19} /></button>
+          <button className={`rail-button ${activeNav === 'Fleet' ? 'active' : ''}`} title="Fleet" aria-label="Fleet" aria-current={activeNav === 'Fleet' ? 'location' : undefined} onClick={() => navigate('Fleet')}><Truck size={19} /></button>
+          <button className={`rail-button ${activeNav === 'Supplies' ? 'active' : ''}`} title="Supplies" aria-label="Supplies" aria-current={activeNav === 'Supplies' ? 'location' : undefined} onClick={() => navigate('Supplies')}><Boxes size={19} /></button>
+          <button className={`rail-button ${activeNav === 'Route' ? 'active' : ''}`} title="Route" aria-label="Route" aria-current={activeNav === 'Route' ? 'location' : undefined} onClick={() => navigate('Route')}><Route size={19} /></button>
+        </nav>
+        <button className={`rail-button rail-settings ${settingsOpen ? 'active' : ''}`} title="Settings" aria-label="Settings" aria-expanded={settingsOpen} onClick={() => { setSettingsOpen(value => !value); setNotificationsOpen(false); setSearchOpen(false) }}><Settings size={19} /></button>
+      </aside>
 
-      <section className="telemetry-row">
-        <Kpi icon={<Truck/>} label="ACTIVE CONVOYS" value={String(convoys.filter(c=>c.status!=='STANDBY').length).padStart(2,'0')} color="cyan"/><Kpi icon={<Users/>} label="CIVILIANS REACHED" value={reached.toLocaleString()} color="emerald"/><Kpi icon={<Route/>} label="AVG SAFE ETA" value={`${avgEta} MIN`} color="cyan"/><Kpi icon={<ShieldCheck/>} label="HAZARDS AVOIDED" value={avoided} color="amber"/>
-      </section>
-
-      <main className="command-grid">
-        <aside className="left-panel">
-          <div className="panel-section"><Head icon={<Box/>} title="SUPPLY DEPOTS" note="3 NODES"/><div className="depot-list">{depots.map(d => <article className="depot-card" key={d.id}><div className="depot-title"><div className="depot-icon"><Factory size={16}/></div><div><strong>{d.name}</strong><small>{d.code} · 12.9716N</small></div><span className={d.status==='LOW STOCK'?'low':'ok'}>{d.status}</span></div><div className="stock-grid">{['WATER','TRAUMA','FOOD','SOLAR'].map((name,i)=><Stock key={name} label={name} value={d.stock[i]} unit={['L','KIT','RATIONS','UNITS'][i]}/>)}</div><button className="restock" onClick={()=>restock(d.id)}><PackagePlus size={12}/> RESTOCK</button></article>)}</div></div>
-          <div className="panel-section"><Head icon={<Siren/>} title="PRIORITY SOS QUEUE" note={`${sos.length} ACTIVE`}/><div className="sos-list">{sorted.map((s,i)=><button className={`sos-item ${selected?.id===s.id?'selected':''}`} key={s.id} onClick={()=>setSelected(s)}><div className="rank">{String(i+1).padStart(2,'0')}</div><div><div className="sos-main"><i className={`dot ${s.urgency.toLowerCase()}`}/><strong>{s.location}</strong><b>{s.score}</b></div><small>{s.id} · {s.civilians} CIVILIANS · {s.reported}</small><div className="sos-meta"><span>{s.urgency}</span><em>{s.type}</em></div></div></button>)}</div></div>
-        </aside>
-
-        <section className="map-panel">
-          <div className="map-toolbar"><div className="map-title"><LocateFixed size={15}/><span>BENGALURU OPERATIONS GRID</span><b>LIVE</b></div><div className="map-tools"><button className={grid?'active':''} onClick={()=>setGrid(v=>!v)}><MapIcon size={13}/> VECTOR GRID</button><button title="Recenter map" onClick={()=>setMapKey(v=>v+1)}><LocateFixed size={14}/></button></div></div>
-          <div className="map-canvas">
-            <MapContainer key={mapKey} center={CENTER} zoom={12} zoomControl={false} className="leaflet-map" minZoom={10}>
-              <TileLayer url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" attribution="&copy; OpenStreetMap &copy; CARTO" />
-              <MapController grid={grid} />
-              {grid && <Fragment><Polyline positions={[[12.90,77.54],[12.93,77.58],[12.965,77.61],[13.01,77.64],[13.05,77.68]]} pathOptions={{color:'#25384a',weight:3}}/><Polyline positions={[[12.89,77.58],[12.92,77.59],[12.96,77.60],[13.02,77.61],[13.08,77.60]]} pathOptions={{color:'#25384a',weight:2}}/><Polyline positions={[[12.92,77.52],[12.95,77.57],[12.99,77.63],[13.03,77.68]]} pathOptions={{color:'#06B6D4',weight:1.5,opacity:.32,dashArray:'4 8'}}/></Fragment>}
-              {depots.map(d => <Marker key={d.id} position={d.pos} icon={markerIcon('depot','D')}><Popup><b>{d.name}</b><br/>Inventory operational</Popup></Marker>)}
-              {sorted.map(s => <Marker key={s.id} position={s.pos} icon={markerIcon('sos','S')} eventHandlers={{ click:()=>setSelected(s) }}><Popup><b>{s.id}</b><br/>{s.location}<br/><strong>{s.civilians} civilians · {s.urgency}</strong></Popup></Marker>)}
-              {convoys.map((c,i) => <Fragment key={c.id}><Polyline positions={c.route} pathOptions={{color:c.status==='REROUTING'?'#F59E0B':'#10B981',weight:4,dashArray:c.status==='REROUTING'?'10 8':undefined}}/><Marker position={c.pos} icon={markerIcon('convoy',String(i+1))}><Popup><b>{c.id}</b><br/>ETA: {c.eta} min · {c.status}</Popup></Marker></Fragment>)}
-              {hazards.map(h => <Fragment key={h.id}><Circle center={h.pos} radius={950} pathOptions={{color:'#F43F5E',fillColor:'#F43F5E',fillOpacity:.12}}/><Marker position={h.pos} icon={markerIcon('hazard','!')}><Popup><b>{h.type}</b><br/>Threat level: {h.level}</Popup></Marker></Fragment>)}
-            </MapContainer>
-            {grid && <div className="radar-grid-overlay"/>}
-            <div className="map-coordinates"><span>12.9716° N</span><b>77.5946° E</b></div>
-            <div className="map-legend"><span><i className="emerald-dot"/> SAFE ROUTE</span><span><i className="amber-dot"/> REROUTED</span><span><i className="rose-dot"/> HAZARD / SOS</span></div>
-            {rerouted && <div className="reroute-alert"><Activity size={14}/><div><b>LIVE REROUTE ACTIVE</b><small>CV-104 · alternate corridor selected</small></div></div>}
+      <div className="app-frame">
+        <header className="topbar">
+          <div className="wordmark">
+            <span>AEGIS</span><b>ONE</b>
+            <small>Emergency operations</small>
           </div>
-        </section>
+          <div className="header-status">
+            <span className="status-dot" />
+            <div><b>System live</b><small>Bengaluru · 4 sectors</small></div>
+          </div>
+          <div className="top-actions">
+            <div className="search-wrap">
+              <label className="global-search"><Search size={15} /><input aria-label="Search operations" placeholder="Search incidents, hubs, convoys" value={query} onFocus={() => setSearchOpen(true)} onBlur={() => setTimeout(() => setSearchOpen(false), 120)} onChange={event => { setQuery(event.target.value); setSearchOpen(true) }} onKeyDown={event => { if (event.key === 'Enter' && searchResults[0]) selectSearchResult(searchResults[0]); if (event.key === 'Escape') setSearchOpen(false) }} /></label>
+              {searchOpen && query.trim() && <div className="search-results">
+                {searchResults.length ? searchResults.map((result, index) => <button key={`${result.kind}-${result.label}-${index}`} onMouseDown={event => event.preventDefault()} onClick={() => selectSearchResult(result)}><span>{result.kind}</span><b>{result.label}</b><small>{result.detail}</small></button>) : <div className="search-empty">No matching operations</div>}
+              </div>}
+            </div>
+            <button className={`icon-button ${offline ? 'offline' : ''}`} onClick={toggleOffline} title={offline ? 'Disable offline field mode' : 'Enable offline field mode'}>{offline ? <CloudOff size={17} /> : <Wifi size={17} />}</button>
+            <button className="icon-button" title="Notifications" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(value => !value); setSearchOpen(false) }}><Bell size={17} /><i /></button>
+            {notificationsOpen && <div className="notification-popover"><div><b>Recent activity</b><span>{queue.length ? `${queue.length} queued updates` : 'All systems nominal'}</span></div>{logs.slice(0,4).map((item, index) => <p key={`${item}-${index}`}><i />{item}</p>)}{offline && <small>Offline mode is enabled. Changes are saved on this device.</small>}</div>}
+            {settingsOpen && <div className="settings-popover"><b>Workspace settings</b><button onClick={() => setGrid(value => !value)}><span>Map grid overlay</span><strong>{grid ? 'On' : 'Off'}</strong></button><button onClick={toggleOffline}><span>Offline field mode</span><strong>{offline ? 'On' : 'Off'}</strong></button><small>Offline updates stay on this device; remote sync is not configured.</small><small>Map provider: {import.meta.env.VITE_GOOGLE_MAPS_API_KEY ? 'Google Maps' : 'Backup map (API key not set)'}</small></div>}
+            <button className="sos-button" onClick={() => setDrawer(true)}><CirclePlus size={16} />New SOS</button>
+          </div>
+        </header>
 
-        <aside className="right-panel">
-          <div className="panel-section"><Head icon={<Truck/>} title="FLEET TELEMETRY" note={`${convoys.length} UNITS`}/><div className="fleet-list">{convoys.map(c=><article className="fleet-card" key={c.id}><div className="fleet-head"><div className="convoy-avatar"><Truck size={15}/></div><div><strong>{c.id}</strong><small>{c.driver} · ONBOARD</small></div><span className={c.status==='REROUTING'?'rerouting':c.status==='STANDBY'?'standby':'active'}>{c.status}</span></div><div className="fleet-values"><span><small>ETA</small><b>{c.eta} MIN</b></span><span><small>CARGO</small><b>{c.cargo}</b></span></div></article>)}</div></div>
-          <div className="panel-section"><Head icon={<Cross/>} title="SELECTED INCIDENT" note={selected?.id}/>{selected&&<div className="incident-card"><div className="incident-status"><i className={`dot ${selected.urgency.toLowerCase()}`}/><b>{selected.urgency}</b></div><h3>{selected.location}</h3><p>{selected.type}</p><div className="incident-stats"><div><small>CIVILIANS</small><b>{selected.civilians}</b></div><div><small>PRIORITY</small><b>{selected.score}</b></div><div><small>AGE</small><b>{selected.reported}</b></div></div><button onClick={dispatchIncident}><Radio size={13}/> DISPATCH NEAREST UNIT</button></div>}</div>
-          <div className="panel-section audit-section"><Head icon={<Activity/>} title="AUDIT STREAM" note="LIVE"/><div className="audit-list">{logs.map((l,i)=><div key={`${l}-${i}`}><span>{i?'·':'›'}</span>{l}</div>)}</div></div>
+        <main className="workspace">
+          <section className="operations">
+            <div className="section-title" id="operations-heading">
+              <div><span>Operations overview</span><h1>Bengaluru command grid</h1></div>
+              <div className="title-actions">
+                <button onClick={simulateCollapse}><AlertTriangle size={15} /> Simulate hazard</button>
+                <button className="primary" onClick={() => setDrawer(true)}><Siren size={15} /> Intake incident</button>
+              </div>
+            </div>
+
+            <div className="metric-grid">
+              <article><div className="metric-icon blue"><Truck size={18} /></div><div><span>Active convoys</span><strong>{String(convoys.filter(item => item.status !== 'Standby').length).padStart(2,'0')}</strong></div><small>Live fleet</small></article>
+              <article><div className="metric-icon green"><Users size={18} /></div><div><span>Civilians reached</span><strong>{reached.toLocaleString()}</strong></div><small>+42 today</small></article>
+              <article><div className="metric-icon violet"><Route size={18} /></div><div><span>Average safe ETA</span><strong>{avgEta === null ? '—' : `${avgEta} min`}</strong></div><small>Across routes</small></article>
+              <article><div className="metric-icon amber"><ShieldCheck size={18} /></div><div><span>Hazards avoided</span><strong>{avoided}</strong></div><small>Last 24 hours</small></article>
+            </div>
+
+            <div className="map-card" id="map-panel">
+              <div className="map-card-header">
+                <div><MapIcon size={16} /><b>Live incident map</b><span>{sos.length} active reports</span></div>
+                <div className="map-controls">
+                  <button className={grid ? 'active' : ''} aria-pressed={grid} onClick={() => setGrid(value => !value)}>Grid</button>
+                  <button aria-label="Recenter map" onClick={() => setMapRefresh(value => value + 1)} title="Recenter map"><LocateFixed size={15} /></button>
+                </div>
+              </div>
+              <div className="map-canvas">
+                {import.meta.env.VITE_GOOGLE_MAPS_API_KEY && !googleMapUnavailable
+                  ? <GoogleMapCanvas apiKey={import.meta.env.VITE_GOOGLE_MAPS_API_KEY} refresh={mapRefresh} focus={mapFocus} depots={depots} incidents={sorted} convoys={convoys} hazards={hazards} grid={grid} onSelectIncident={setSelected} onUnavailable={setGoogleMapUnavailable} />
+                  : <MapContainer center={CENTER} zoom={12} zoomControl={false} className="leaflet-map" minZoom={10}>
+                    <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap contributors" />
+                    <MapController refresh={mapRefresh} focus={mapFocus} />
+                    {grid && <Fragment>
+                      <Polyline positions={[[12.90,77.54],[12.93,77.58],[12.965,77.61],[13.01,77.64],[13.05,77.68]]} pathOptions={{ color:'#263553', weight:2 }} />
+                      <Polyline positions={[[12.89,77.58],[12.92,77.59],[12.96,77.60],[13.02,77.61],[13.08,77.60]]} pathOptions={{ color:'#263553', weight:2 }} />
+                    </Fragment>}
+                    {depots.map(depot => <Marker key={depot.id} position={depot.pos} icon={markerIcon('depot','D')}><Popup><b>{depot.name}</b><br />{depot.status}</Popup></Marker>)}
+                    {sorted.map(item => <Marker key={item.id} position={item.pos} icon={markerIcon('sos','!')} eventHandlers={{ click: () => setSelected(item) }}><Popup><b>{item.id}</b><br />{item.location}<br /><strong>{item.civilians} civilians · {item.urgency}</strong></Popup></Marker>)}
+                    {convoys.map((convoy, index) => <Fragment key={convoy.id}>
+                      <Polyline positions={convoy.route} pathOptions={{ color: convoy.status === 'Rerouting' ? '#efb35b' : '#53d2a5', weight: 3, dashArray: convoy.status === 'Rerouting' ? '8 8' : undefined }} />
+                      <Marker position={convoy.pos} icon={markerIcon('convoy', String(index + 1))}><Popup><b>{convoy.id}</b><br />ETA {convoy.eta} min · {convoy.status}</Popup></Marker>
+                    </Fragment>)}
+                    {hazards.map(hazard => <Fragment key={hazard.id}>
+                      <Circle center={hazard.pos} radius={850} pathOptions={{ color:'#efb35b', fillColor:'#efb35b', fillOpacity:.10 }} />
+                      <Marker position={hazard.pos} icon={markerIcon('hazard','!')}><Popup><b>{hazard.type}</b><br />{hazard.level}</Popup></Marker>
+                    </Fragment>)}
+                  </MapContainer>}
+                {(!import.meta.env.VITE_GOOGLE_MAPS_API_KEY || googleMapUnavailable) && <div className="map-provider-note">{googleMapUnavailable ? 'Google Maps unavailable · backup map active' : 'Google Maps key not configured · backup map active'}</div>}
+                {grid && <div className="radar-grid-overlay" />}
+                <div className="map-location"><LocateFixed size={13} /><span>12.9716° N<br />77.5946° E</span></div>
+                <div className="map-legend"><span><i className="green-dot" />Convoys</span><span><i className="rose-dot" />Incidents</span><span><i className="amber-dot" />Hazards</span></div>
+                {rerouted && <div className="reroute-banner"><Activity size={15} /><div><b>Reroute in progress</b><span>Alternate corridor selected</span></div></div>}
+              </div>
+            </div>
+          </section>
+
+          <aside className="intel">
+            <section className="intel-panel incident-panel" id="incident-panel">
+              <div className="panel-header"><div><Siren size={16} /><b>Priority incidents</b></div><span>{sos.length} open</span></div>
+              <div className="incident-list">
+                {sorted.map((item, index) => (
+                  <button className={`incident-row ${selected?.id === item.id ? 'selected' : ''}`} key={item.id} onClick={() => setSelected(item)}>
+                    <span className={`priority-number ${item.urgency.toLowerCase()}`}>{String(index + 1).padStart(2,'0')}</span>
+                    <div><b>{item.location}</b><small>{item.id} · {item.reported === 'now' ? 'just now' : `${item.reported} ago`} · {item.civilians} people</small></div>
+                    <span className={`urgency ${item.urgency.toLowerCase()}`}>{item.urgency}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {selected && <section className="intel-panel selected-panel">
+              <div className="panel-header"><div><Cross size={16} /><b>Incident brief</b></div><span>{selected.id}</span></div>
+              <div className="brief-body">
+                <div className="brief-heading"><div className={`brief-icon ${selected.urgency.toLowerCase()}`}><Ambulance size={18} /></div><div><b>{selected.location}</b><span>{selected.type}</span></div></div>
+                <div className="brief-stats"><div><span>People</span><b>{selected.civilians}</b></div><div><span>Priority</span><b>{selected.score}</b></div><div><span>Age</span><b>{selected.reported}</b></div></div>
+                {selected.details && <p className="incident-notes">{selected.details}</p>}
+                <button className="dispatch-button" onClick={dispatchIncident} disabled={Boolean(assignments[selected.id])}><Radio size={15} />{assignments[selected.id] ? `Assigned to ${assignments[selected.id]}` : 'Dispatch nearest unit'}<ChevronRight size={15} /></button>
+              </div>
+            </section>}
+
+            <section className="intel-panel supply-panel" id="supply-panel">
+              <div className="panel-header"><div><Boxes size={16} /><b>Supply readiness</b></div><span>3 hubs</span></div>
+              <div className="supply-list">
+                {depots.map(depot => (
+                  <article key={depot.id}>
+                    <div className="supply-name"><div className="supply-symbol"><PackageCheck size={14} /></div><div><b>{depot.name}</b><span>{depot.code}</span></div><em className={depot.status === 'Low stock' ? 'low' : ''}>{depot.status}</em></div>
+                    <div className="stock-bars">
+                      {['Water','Trauma','Food','Solar'].map((label, index) => <div key={label}><div><span>{label}</span><b>{depot.stock[index]}%</b></div><i><em style={{ width: `${depot.stock[index]}%` }} /></i></div>)}
+                    </div>
+                    <button onClick={() => restock(depot.id)}>Restock supplies</button>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="intel-panel fleet-panel" id="fleet-panel">
+              <div className="panel-header"><div><Truck size={16} /><b>Fleet units</b></div><span>{convoys.length} units</span></div>
+              <div className="fleet-list">{convoys.map(convoy => <div key={convoy.id}><span className="fleet-unit-icon"><Truck size={12} /></span><b>{convoy.id}</b><small>{convoy.eta}m · {convoy.status}</small></div>)}</div>
+            </section>
+          </aside>
+        </main>
+
+        <footer className="statusbar">
+          <span><i />Link 04 · Bengaluru mesh</span>
+          <span>{connectionOnline ? (offline ? 'Field mode enabled' : 'Network connected') : 'No network connection'}{queue.length ? ` · ${queue.length} queued` : ''}</span>
+          <LiveClock />
+        </footer>
+      </div>
+
+      {drawer && <div className="drawer-backdrop" onMouseDown={event => event.target === event.currentTarget && setDrawer(false)}>
+        <aside className="triage-drawer" role="dialog" aria-modal="true" aria-labelledby="triage-heading" tabIndex="-1">
+          <div className="drawer-header"><div><Siren size={18} /><div><small>AI-assisted intake</small><b id="triage-heading">New SOS triage</b></div></div><button aria-label="Close SOS triage" onClick={() => setDrawer(false)}><X size={18} /></button></div>
+          <form onSubmit={submitTriage}>
+            <label>Incident location<input required value={form.location} onChange={event => setForm({ ...form, location: event.target.value })} placeholder="Location or landmark" /></label>
+            <label>Incident type<select value={form.type} onChange={event => setForm({ ...form, type: event.target.value })}><option>Medical emergency</option><option>Flood / trapped civilians</option><option>Supply shortage</option><option>Building evacuation</option><option>Fire / structural hazard</option></select></label>
+            <div className="form-grid"><label>Urgency<select value={form.urgency} onChange={event => setForm({ ...form, urgency: event.target.value })}><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select></label><label>Civilians affected<input type="number" min="1" max="500" value={form.civilians} onChange={event => setForm({ ...form, civilians: event.target.value })} /></label></div>
+            <label>Field notes<textarea value={form.details} onChange={event => setForm({ ...form, details: event.target.value })} placeholder="Symptoms, access constraints, immediate hazards..." /></label>
+            <div className="priority-preview"><span>Calculated priority</span><b>{calculatePriority(form.urgency, form.civilians)}</b></div>
+            <button className="submit-triage" type="submit"><Ambulance size={16} />Run triage and queue incident</button>
+          </form>
         </aside>
-      </main>
+      </div>}
 
-      {drawer&&<div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&setDrawer(false)}><aside className="triage-drawer"><div className="drawer-header"><div><Siren size={18}/><div><small>AI ASSISTED INTAKE</small><strong>SOS TRIAGE</strong></div></div><button onClick={()=>setDrawer(false)}><X size={18}/></button></div><form onSubmit={submitTriage}><label>Incident location<input required value={form.location} onChange={e=>setForm({...form,location:e.target.value})} placeholder="Location or landmark"/></label><label>Incident type<select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}><option>Medical emergency</option><option>Flood / trapped civilians</option><option>Supply shortage</option><option>Building evacuation</option></select></label><div className="form-grid"><label>Urgency<select value={form.urgency} onChange={e=>setForm({...form,urgency:e.target.value})}><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select></label><label>Civilians<input type="number" min="1" max="500" value={form.civilians} onChange={e=>setForm({...form,civilians:e.target.value})}/></label></div><label>Field notes<textarea value={form.details} onChange={e=>setForm({...form,details:e.target.value})}/></label><div className="score-preview"><span>CALCULATED PRIORITY</span><strong>{weights[form.urgency]*Number(form.civilians)*10}</strong></div><button className="submit-triage" type="submit"><HeartPulse size={15}/> RUN TRIAGE & ADD TO QUEUE</button></form></aside></div>}
+      {settingsOpen && <button className="popover-dismiss" aria-label="Close settings" onClick={() => setSettingsOpen(false)} />}
 
-      <div className="toast-stack">{toasts.map(t=><div className={`toast ${t.tone}`} key={t.id}><AlertTriangle size={16}/><div><strong>{t.title}</strong><small>{t.detail}</small></div></div>)}</div>
-      <footer className="bottom-status"><span><i/> LINK 04 · Bengaluru Mesh</span><b>{clock.toLocaleTimeString('en-GB')}</b><span>DATA LATENCY <strong>42 ms</strong></span></footer>
+      <div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">{toasts.map(toastItem => <div className={`toast ${toastItem.tone}`} key={toastItem.id}><AlertTriangle size={16} /><div><b>{toastItem.title}</b><span>{toastItem.detail}</span></div></div>)}</div>
     </div>
   )
 }

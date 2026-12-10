@@ -1,15 +1,34 @@
 # AEGIS-ONE
 
-Production-grade emergency supply and hazard-aware dispatch command center for Bengaluru.
+Emergency supply and hazard-aware dispatch demo for Bengaluru.
 
 ## Run
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Open the local Vite URL (normally `http://localhost:5173/`).
+Open `http://localhost:5173/aegis-one-emergency-response/`.
+
+## Validate
+
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+## Google Maps
+
+The app uses Google Maps JavaScript API when `VITE_GOOGLE_MAPS_API_KEY` is configured, and the backup map otherwise.
+
+1. Enable the Google Maps JavaScript API and billing for a Google Cloud project.
+2. Create a browser key restricted to the app's local and deployed HTTP referrers.
+3. For local development, copy `.env.example` to `.env.local` and set `VITE_GOOGLE_MAPS_API_KEY`.
+4. For GitHub Pages, add the same key as the repository Actions secret `VITE_GOOGLE_MAPS_API_KEY`.
+
+The key is included in the browser bundle by design. Restrict it by referrer and API; do not use an unrestricted key.
 
 ## Build
 
@@ -18,9 +37,20 @@ npm run build
 npm run preview
 ```
 
+## GitHub Pages deployment
+
+- Set the repository's Pages source to **GitHub Actions**.
+- Push to `main` or run the `Deploy AEGIS-ONE to GitHub Pages` workflow manually.
+- The workflow uses Node 22 and runs install, lint, tests, and build before deployment.
+- Google Maps is optional; without the `VITE_GOOGLE_MAPS_API_KEY` Actions secret, the Leaflet backup map is used.
+
+## Runtime limitations
+
+This project currently uses demo data and browser-local storage. Offline updates are retained on the current device; no backend or remote synchronization is configured. Do not use it as a live emergency dispatch system without a secured backend, authentication, and operational validation.
+
 ## Features
 
-- Leaflet dark-tile Bengaluru operations map with tactical vector grid
+- Google Maps JavaScript API map when configured, with a Leaflet backup map and tactical vector grid
 - Live depots, fleet, routes, hazards, and SOS markers
 - Road-collapse rerouting simulation
 - Offline field queue persisted in `localStorage`
